@@ -8,6 +8,7 @@ _xmlCleanupInputCallbacks
 _xmlCreatePushParserCtxt
 _xmlCtxtGetDocument
 _xmlCtxtGetSaxHandler
+_xmlCtxtIsInSubset
 _xmlCtxtParseDtd
 _xmlCtxtPopInput
 _xmlCtxtReadMemory

@@ -49,6 +49,7 @@ export class LibXml2 {
     ): XmlParserCtxtPtr;
     _xmlCtxtGetDocument(ctxt: XmlParserCtxtPtr): XmlDocPtr;
     _xmlCtxtGetSaxHandler(ctxt: XmlParserCtxtPtr): Pointer;
+    _xmlCtxtIsInSubset(ctxt: XmlParserCtxtPtr): number;
     _xmlCtxtParseDtd(
         ctxt: XmlParserCtxtPtr,
         input: XmlParserInputPtr,

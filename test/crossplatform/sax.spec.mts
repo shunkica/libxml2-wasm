@@ -412,6 +412,8 @@ describe('XmlSaxParser', () => {
                 'pe.ent': encoder.encode('<!ATTLIST doc pe CDATA "dflt"><!ENTITY e "PE">'),
                 'e.xml': encoder.encode('<b>entity</b>'),
                 'loop.ent': encoder.encode('%loop;'),
+                'commented.dtd': encoder.encode('<!--external subset--><?pi external?>'),
+                'commented.ent': encoder.encode('<!--parameter entity--><?pi entity?>'),
             }));
         });
 
@@ -630,6 +632,24 @@ describe('XmlSaxParser', () => {
             expect(refused).to.have.lengthOf(2);
             refused.forEach((err) => expect(err).to.be.an.instanceOf(XmlError));
             parser.dispose();
+        });
+
+        it('leaves out the comments and processing instructions of the DTD', () => {
+            const events: SaxEvent[] = [];
+            parse(
+                '<!--before--><!DOCTYPE doc SYSTEM "commented.dtd" [<!--in dtd--><?pi in dtd?>'
+                    + '<!ENTITY % pe SYSTEM "commented.ent"> %pe;]><!--after--><doc/>',
+                recordingHandler(events),
+                ParseOption.XML_PARSE_DTDLOAD,
+            );
+            expect(events).to.deep.equal([
+                ['startDocument'],
+                ['comment', 'before'],
+                ['comment', 'after'],
+                ['startElementNs', 'doc', null, null, [], []],
+                ['endElementNs', 'doc', null, null],
+                ['endDocument'],
+            ]);
         });
 
         describe('processes the DTD as the tree parser does', () => {

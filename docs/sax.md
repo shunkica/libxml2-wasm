@@ -104,6 +104,7 @@ should the entity contain markup, the element callbacks for that markup.
 
 The DTD is processed by libxml2 itself, exactly as in DOM parsing,
 and is the one part of the input that the parser keeps in memory, until it is disposed.
+Its comments and processing instructions are not reported.
 The internal subset is always read, parameter entities included.
 Anything external follows libxml2's usual rules:
 nothing is loaded by default - the WebAssembly module has no I/O of its own.

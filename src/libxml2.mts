@@ -717,6 +717,7 @@ export interface XmlSaxHandler {
 
     /**
      * Called after a comment.
+     * The comments of the DTD are not reported.
      *
      * @param text The content of the comment
      */
@@ -724,6 +725,7 @@ export interface XmlSaxHandler {
 
     /**
      * Called after a processing instruction.
+     * The processing instructions of the DTD are not reported.
      *
      * @param target The target of the processing instruction
      * @param data The data of the processing instruction,
@@ -805,7 +807,7 @@ function withActiveSax<T>(context: SaxParserContext, run: () => T): T {
 // on (see SAX_KEPT_SLOTS): it then runs first, whatever the handler does.
 function saxCallback(
     sig: string,
-    invoke: (context: SaxParserContext, ...args: number[]) => void,
+    invoke: (context: SaxParserContext, ctxt: XmlParserCtxtPtr, ...args: number[]) => void,
     native?: (ctxt: XmlParserCtxtPtr, ...args: number[]) => void,
 ): Pointer {
     const report = (ctxt: XmlParserCtxtPtr, ...args: number[]) => {
@@ -815,7 +817,7 @@ function saxCallback(
             return;
         }
         try {
-            invoke(context, ...args);
+            invoke(context, ctxt, ...args);
         } catch (err) {
             context.failure = { error: err };
             libxml2._xmlStopParser(ctxt);
@@ -835,6 +837,7 @@ const saxStartDocument = saxCallback('vi', (context) => {
 
 const saxStartElementNs = saxCallback('viiiiiiiii', (
     context,
+    ctxt,
     localName,
     prefix,
     uri,
@@ -891,7 +894,7 @@ const saxStartElementNs = saxCallback('viiiiiiiii', (
     );
 });
 
-const saxEndElementNs = saxCallback('viiii', (context, localName, prefix, uri) => {
+const saxEndElementNs = saxCallback('viiii', (context, ctxt, localName, prefix, uri) => {
     context.handler.onEndElement?.(
         saxName(context, localName),
         nullableSaxName(context, prefix),
@@ -899,23 +902,30 @@ const saxEndElementNs = saxCallback('viiii', (context, localName, prefix, uri) =
     );
 });
 
-const saxCharacters = saxCallback('viii', (context, ch, len) => {
+const saxCharacters = saxCallback('viii', (context, ctxt, ch, len) => {
     context.handler.onCharacters?.(libxml2.HEAPU8.subarray(ch, ch + len));
 });
 
-const saxCdataBlock = saxCallback('viii', (context, ch, len) => {
+const saxCdataBlock = saxCallback('viii', (context, ctxt, ch, len) => {
     context.handler.onCdata?.(libxml2.HEAPU8.subarray(ch, ch + len));
 });
 
-const saxComment = saxCallback('vii', (context, text) => {
-    context.handler.onComment?.(libxml2.UTF8ToString(text));
+// libxml2 reports the comments and processing instructions of the DTD -
+// either subset, parameter entities included - like those of the document;
+// they are left out, the DTD being libxml2's own business.
+const saxComment = saxCallback('vii', (context, ctxt, text) => {
+    if (libxml2._xmlCtxtIsInSubset(ctxt) === 0) {
+        context.handler.onComment?.(libxml2.UTF8ToString(text));
+    }
 });
 
-const saxProcessingInstruction = saxCallback('viii', (context, target, data) => {
-    context.handler.onProcessingInstruction?.(
-        libxml2.UTF8ToString(target),
-        nullableUTF8ToString(data),
-    );
+const saxProcessingInstruction = saxCallback('viii', (context, ctxt, target, data) => {
+    if (libxml2._xmlCtxtIsInSubset(ctxt) === 0) {
+        context.handler.onProcessingInstruction?.(
+            libxml2.UTF8ToString(target),
+            nullableUTF8ToString(data),
+        );
+    }
 });
 
 /**
