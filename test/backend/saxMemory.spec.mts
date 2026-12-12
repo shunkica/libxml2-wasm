@@ -67,4 +67,18 @@ describe('XmlSaxParser memory', () => {
             parser.push(prologue);
         })).to.be.lessThan(budget);
     }).timeout(20000);
+
+    it('releases the context when reading the handler throws', () => {
+        // the context keeps a copy of the URL, 4MB for each one leaked
+        const url = 'x'.repeat(4 * 1024 * 1024);
+        const failure = new Error('getter');
+        const handler = {
+            get onComment(): (() => void) | undefined {
+                throw failure;
+            },
+        };
+        expect(retained(() => {
+            expect(() => XmlSaxParser.create(handler, { url })).to.throw(failure);
+        })).to.be.lessThan(budget);
+    }).timeout(20000);
 });

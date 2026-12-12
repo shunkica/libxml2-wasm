@@ -1019,6 +1019,16 @@ export function xmlCreatePushParserCtxt(
     filename: string | null,
     reportDtdDefaultedAttrs: boolean,
 ): [XmlParserCtxtPtr, SaxParserContext] {
+    // read before the context is created, which a throwing getter would leak
+    const {
+        onStartDocument,
+        onStartElement,
+        onEndElement,
+        onCharacters,
+        onCdata,
+        onComment,
+        onProcessingInstruction,
+    } = handler;
     const context: SaxParserContext = {
         handler,
         reportDtdDefaultedAttrs,
@@ -1047,16 +1057,16 @@ export function xmlCreatePushParserCtxt(
             slots[base + slot] = 0;
         }
     }
-    if (handler.onStartDocument) {
+    if (onStartDocument) {
         slots[base + SaxHandlerSlot.startDocument] = saxStartDocument;
     }
-    if (handler.onStartElement) {
+    if (onStartElement) {
         slots[base + SaxHandlerSlot.startElementNs] = saxStartElementNs;
     }
-    if (handler.onEndElement) {
+    if (onEndElement) {
         slots[base + SaxHandlerSlot.endElementNs] = saxEndElementNs;
     }
-    if (handler.onCharacters) {
+    if (onCharacters) {
         slots[base + SaxHandlerSlot.characters] = saxCharacters;
         // Deliver whitespace-only character data through the same callback;
         // per the xmlSAXHandler docs, ignorableWhitespace should always be set
@@ -1064,13 +1074,13 @@ export function xmlCreatePushParserCtxt(
         // detect "ignorable" whitespace, which is unreliable in push mode.
         slots[base + SaxHandlerSlot.ignorableWhitespace] = saxCharacters;
     }
-    if (handler.onCdata) {
+    if (onCdata) {
         slots[base + SaxHandlerSlot.cdataBlock] = saxCdataBlock;
     }
-    if (handler.onComment) {
+    if (onComment) {
         slots[base + SaxHandlerSlot.comment] = saxComment;
     }
-    if (handler.onProcessingInstruction) {
+    if (onProcessingInstruction) {
         slots[base + SaxHandlerSlot.processingInstruction] = saxProcessingInstruction;
     }
     return [ctxt, context];
