@@ -10,6 +10,7 @@ import {
     XmlError,
     xmlFreeSaxParserCtxt,
     xmlParseChunk,
+    xmlSwitchEncodingName,
 } from './libxml2.mjs';
 
 import type { ParseOptions } from './document.mjs';
@@ -58,7 +59,7 @@ function isUint8Array(chunk: unknown): chunk is Uint8Array {
  *
  * The input may be split into chunks at arbitrary byte positions.
  * The encoding of the document is detected automatically,
- * from its BOM or XML declaration;
+ * from its BOM or XML declaration, unless {@link ParseOptions#encoding} is set;
  * the callbacks always receive UTF-8 data.
  *
  * Entity references - predefined (`&amp;` …), character references
@@ -137,8 +138,9 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
      *
      * @param handler The callbacks receiving the parsing events
      * @param options Parsing options;
-     * {@link ParseOptions#url} is used as the document URL in diagnostics and
-     * {@link ParseOptions#option} is applied to the parser context.
+     * {@link ParseOptions#url} is used as the document URL in diagnostics,
+     * {@link ParseOptions#encoding} overrides the encoding declared by the
+     * document, and {@link ParseOptions#option} is applied to the parser context.
      * Note: {@link ParseOption.XML_PARSE_HUGE} lifts libxml2's 10MB limit on a
      * single construct that has to be buffered before it can be reported,
      * such as a CDATA section.
@@ -148,8 +150,9 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
      * relied on: {@link ParseOption.XML_PARSE_NOBLANKS} has no effect, and
      * {@link ParseOption.XML_PARSE_RECOVER} only lets the events of the chunk
      * being pushed run to its end before the call throws all the same.
-     * @throws {@link XmlError} when a document encoding is passed - the push
-     * parser detects the encoding from the document itself - or when
+     * @throws {@link XmlError} when {@link ParseOptions#encoding} isn't an
+     * encoding that libxml2 supports.
+     * @throws {@link XmlError} when
      * {@link ParseOption.XML_PARSE_DTDVALID} is requested: libxml2 validates
      * the elements against the tree that this parser deliberately doesn't
      * build, so the option would silently accept invalid documents.
@@ -158,11 +161,6 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
      * silently ignore.
      */
     static create(handler: XmlSaxHandler, options: ParseOptions = {}): XmlSaxParser {
-        if (options.encoding && options.encoding !== 'utf-8') {
-            throw new XmlError(
-                'Setting an encoding is not supported, the parser detects it from the document',
-            );
-        }
         const optionBits = options.option ?? ParseOption.XML_PARSE_DEFAULT;
         if ((optionBits & ParseOption.XML_PARSE_DTDVALID) !== 0) {
             throw new XmlError(
@@ -190,6 +188,9 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
             const errIndex = error.storage.allocate([]);
             errorIndices.set(ctxt, errIndex);
             xmlCtxtSetErrorHandler(ctxt, error.errorCollector, errIndex);
+            if (options.encoding) {
+                xmlSwitchEncodingName(ctxt, options.encoding);
+            }
             const parser = XmlSaxParser.getInstance(ctxt);
             parser.saxContext = context;
             return parser;

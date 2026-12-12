@@ -12,7 +12,7 @@ import {
     XmlSaxParser,
 } from '@libxml2-wasm/lib/index.mjs';
 
-import type { ErrorDetail, XmlSaxHandler } from '@libxml2-wasm/lib/index.mjs';
+import type { ErrorDetail, ParseOptions, XmlSaxHandler } from '@libxml2-wasm/lib/index.mjs';
 
 const encoder = new TextEncoder();
 
@@ -38,12 +38,12 @@ function recordingHandler(events: SaxEvent[]): XmlSaxHandler {
 function parse(
     xml: string | Uint8Array,
     handler: XmlSaxHandler,
-    option?: ParseOption,
+    option?: ParseOption | ParseOptions,
     chunkSize?: number,
 ): ErrorDetail[] {
     const bytes = typeof xml === 'string' ? encoder.encode(xml) : xml;
     const size = chunkSize ?? bytes.length;
-    using parser = XmlSaxParser.create(handler, option === undefined ? {} : { option });
+    using parser = XmlSaxParser.create(handler, typeof option === 'object' ? option : { option });
     for (let offset = 0; offset < bytes.length; offset += size) {
         parser.push(bytes.subarray(offset, offset + size));
     }
@@ -52,8 +52,8 @@ function parse(
 }
 
 function textOf(
-    xml: string,
-    option?: ParseOption,
+    xml: string | Uint8Array,
+    option?: ParseOption | ParseOptions,
     chunkSize?: number,
     callbacks: XmlSaxHandler = {},
 ): string {
@@ -79,17 +79,26 @@ function attributesOf(xml: string, option?: ParseOption) {
 
 describe('XmlSaxParser', () => {
     describe('create', () => {
-        it('rejects an explicit document encoding', () => {
-            expect(() => XmlSaxParser.create({}, { encoding: 'latin1' })).to.throw(
-                XmlError,
-                'Setting an encoding is not supported',
-            );
+        it('overrides the declared encoding with the encoding option', () => {
+            // the helper encodes the string in UTF-8
+            expect(textOf(
+                '<?xml version="1.0" encoding="ISO-8859-1"?><doc>é</doc>',
+                { encoding: 'utf-8' },
+            )).to.equal('é');
         });
 
-        it('accepts the utf-8 encoding', () => {
-            using parser = XmlSaxParser.create({}, { encoding: 'utf-8' });
-            parser.push(encoder.encode('<doc/>'));
-            parser.finish();
+        it('applies the encoding option to a document that declares none', () => {
+            const latin1 = new Uint8Array([
+                ...encoder.encode('<doc>'), 0xE9, ...encoder.encode('</doc>'),
+            ]);
+            expect(textOf(latin1, { encoding: 'iso-8859-1' })).to.equal('é');
+        });
+
+        it('rejects an unknown encoding', () => {
+            expect(() => XmlSaxParser.create({}, { encoding: 'no-such-encoding' })).to.throw(
+                XmlError,
+                'Unsupported encoding "no-such-encoding"',
+            );
         });
 
         it('rejects DTD validation', () => {

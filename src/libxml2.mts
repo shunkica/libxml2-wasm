@@ -1112,6 +1112,18 @@ export function xmlCtxtCloseInputs(ctxt: XmlParserCtxtPtr, context: SaxParserCon
 }
 
 /**
+ * Decode the input of a push parser context with the given encoding,
+ * in place of the one detected from the document.
+ * @throws {@link XmlError} when libxml2 doesn't support the encoding
+ * @internal
+ */
+export function xmlSwitchEncodingName(ctxt: XmlParserCtxtPtr, encoding: string): void {
+    if (withStringUTF8(encoding, (buf) => libxml2._xmlSwitchEncodingName(ctxt, buf)) !== 0) {
+        throw new XmlError(`Unsupported encoding "${encoding}"`);
+    }
+}
+
+/**
  * Free a push parser context created by {@link xmlCreatePushParserCtxt}.
  * @internal
  */

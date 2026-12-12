@@ -53,6 +53,7 @@ Chunk boundaries are also unrelated to event boundaries -
 a single `push` may deliver zero, one or many callbacks,
 and one text node may span several pushes.
 The parser detects the encoding of the document itself, from its BOM or XML declaration,
+unless the `encoding` option of `create` sets it,
 and always delivers UTF-8 data to the callbacks.
 
 Call {@link libxml2-wasm!XmlSaxParser.finish | `finish`} after the last chunk;

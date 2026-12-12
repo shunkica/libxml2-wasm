@@ -147,6 +147,7 @@ export class LibXml2 {
     _xmlSetNs(node: XmlNodePtr, ns: XmlNsPtr): void;
     _xmlSetNsProp(node: XmlNodePtr, ns: XmlNsPtr, name: CString, value: CString): XmlAttrPtr;
     _xmlStopParser(ctxt: XmlParserCtxtPtr): void;
+    _xmlSwitchEncodingName(ctxt: XmlParserCtxtPtr, encoding: CString): number;
     _xmlXIncludeFreeContext(ctx: XmlXIncludeCtxtPtr): void;
     _xmlXIncludeNewContext(doc: XmlDocPtr): XmlXIncludeCtxtPtr;
     _xmlXIncludeProcessNode(ctxt: XmlXIncludeCtxtPtr, node: XmlNodePtr): number;
