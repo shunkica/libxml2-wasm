@@ -555,9 +555,15 @@ export function xmlRegisterInputProvider(
  * This releases the wasm function-table entries of the registered callbacks, so it must
  * not be called from a provider callback: libxml2 keeps calling the read and close
  * callbacks of the files it still has open.
+ * The same goes for the callbacks of an {@link XmlSaxHandler}, which may run while the
+ * external subset or an external entity is open.
+ * @throws {@link XmlError} when called while an {@link XmlSaxParser} is parsing.
  * @alpha
  */
 export function xmlCleanupInputProvider(): void {
+    if (activeSax !== undefined) {
+        throw new XmlError('Input providers cannot be cleaned up while a SAX parser is parsing');
+    }
     libxml2._xmlCleanupInputCallbacks();
     inputCallbackFuncs.forEach((func) => libxml2.removeFunction(func));
     inputCallbackFuncs.length = 0;

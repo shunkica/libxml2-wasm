@@ -568,6 +568,24 @@ describe('XmlSaxParser', () => {
             expect(names).to.deep.equal(['doc', 'b']);
         });
 
+        it('rejects xmlCleanupInputProvider while an external entity is reported', () => {
+            // libxml2 still reads and closes the open entity through the
+            // function-table entries the cleanup would release
+            let cleanupError: unknown;
+            parse(externalEntity, {
+                onStartElement: (localName) => {
+                    if (localName === 'b') {
+                        try {
+                            xmlCleanupInputProvider();
+                        } catch (err) {
+                            cleanupError = err;
+                        }
+                    }
+                },
+            }, ParseOption.XML_PARSE_NOENT);
+            expect(cleanupError).to.be.an.instanceOf(XmlError);
+        });
+
         describe('processes the DTD as the tree parser does', () => {
             const documents = {
                 'internal subset': '<!DOCTYPE doc ['
