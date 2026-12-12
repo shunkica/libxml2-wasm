@@ -79,10 +79,10 @@ function isUint8Array(chunk: unknown): chunk is Uint8Array {
  * Like other objects owning libxml2 memory, the parser must be released with
  * {@link dispose}, or a `using` declaration.
  *
- * From within a handler callback, the only method that may be called on the
- * parser is {@link stop}: the callback is invoked while libxml2 is parsing,
- * so re-entering the parser with {@link push} or {@link finish}, or freeing
- * it with {@link dispose}, throws an {@link XmlError}.
+ * Re-entering the parser from one of its handler callbacks with {@link push}
+ * or {@link finish}, or freeing it with {@link dispose}, throws an
+ * {@link XmlError}; to end parsing early, throw from the callback instead
+ * (see {@link XmlSaxHandler}).
  *
  * @example
  * ```js
@@ -107,9 +107,9 @@ function isUint8Array(chunk: unknown): chunk is Uint8Array {
  */
 @disposeBy(freeSaxParser)
 export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
-    /** No more input is accepted: finish() or stop() was called,
-     * or parsing failed. */
-    private _terminated = false;
+    /** No more input is accepted: finish() was called, or parsing failed
+     * or was aborted by a handler callback. */
+    private terminated = false;
 
     /** libxml2 is inside xmlParseChunk, so its frames are live and a handler
      * callback may be running; re-entering or freeing the parser now would
@@ -201,16 +201,6 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
     }
 
     /**
-     * No more input is accepted: {@link finish} or {@link stop} was called,
-     * parsing failed, or the parser was disposed.
-     *
-     * Test it to leave a feeding loop that a callback ended with {@link stop}.
-     */
-    get terminated(): boolean {
-        return this._ptr === 0 || this._terminated;
-    }
-
-    /**
      * Non-fatal diagnostics (warning-level, {@link ErrorDetail#level} === 1)
      * emitted by libxml2 so far.
      * Fatal diagnostics are thrown by {@link push} or {@link finish}
@@ -224,13 +214,15 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
     }
 
     /**
-     * Fatal diagnostics (error-level, {@link ErrorDetail#level} >= 2)
+     * Error-level diagnostics ({@link ErrorDetail#level} >= 2)
      * emitted by libxml2 so far.
      * {@link push} and {@link finish} already throw these as
-     * {@link XmlParseError}; this getter exists for a parser ended early
-     * with {@link stop}, which discards the ability to see them any other
-     * way since {@link finish} - the only method that checks for them - can
-     * no longer be called.
+     * {@link XmlParseError}; this getter exists for a parse aborted by a
+     * handler callback, whose exception is rethrown in place of the
+     * {@link XmlParseError}: libxml2 may have reported errors before that
+     * callback ran - one that isn't fatal, such as a namespace error,
+     * or any under {@link ParseOption.XML_PARSE_RECOVER},
+     * or a fatal one followed by {@link XmlSaxHandler#onEndDocument}.
      *
      * @throws {@link XmlError} when the parser is disposed;
      * the diagnostics are released with it, so read them before.
@@ -262,7 +254,7 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
         this.ensureAcceptingInput();
         const err = this.parseChunk(chunk, false);
         if (err !== 0) {
-            this._terminated = true;
+            this.terminated = true;
             throw buildParseError(this.details);
         }
     }
@@ -284,37 +276,13 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
     finish(): void {
         this.ensureAcceptingInput();
         const err = this.parseChunk(null, true);
-        this._terminated = true;
-        // a stop() - issued by the onEndDocument callback of this very call -
-        // discards the error code of the call it aborted, but not
-        // error-level diagnostics collected before it: returning cleanly
-        // still has to mean the consumed input was well-formed
+        this.terminated = true;
+        // libxml2 returns 0 for error-level diagnostics that aren't fatal,
+        // such as namespace errors: returning cleanly still has to mean the
+        // input was well-formed
         if (err !== 0 || this.errors.length > 0) {
             throw buildParseError(this.details);
         }
-    }
-
-    /**
-     * Stop parsing before the end of the document, without raising an error.
-     *
-     * No further handler callback will be invoked.
-     * May be called from within a handler callback;
-     * the {@link push} call being processed then returns without error,
-     * and any parse error pending from that aborted call is discarded.
-     * Afterwards the parser accepts no more input and only needs to be
-     * {@link dispose}d.
-     * {@link finish} - the only method that raises {@link XmlParseError} for
-     * error-level diagnostics - can then no longer be called; inspect
-     * {@link errors} if the document may already have been malformed.
-     *
-     * Has no effect if parsing is already terminated.
-     */
-    stop(): void {
-        if (this.terminated) {
-            return;
-        }
-        xmlStopParser(this._ptr);
-        this._terminated = true;
     }
 
     private get details(): ErrorDetail[] {
@@ -332,12 +300,10 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
 
     private ensureAcceptingInput(): void {
         this.ensureNotDisposed();
-        // before the terminated check: after stop() both hold, and being
-        // inside a callback is then the more useful diagnostic
         if (this.parsing) {
             throw new XmlError('The parser cannot be re-entered from a handler callback');
         }
-        if (this._terminated) {
+        if (this.terminated) {
             throw new XmlError('Parsing is already terminated');
         }
     }
@@ -345,15 +311,12 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
     private parseChunk(chunk: Uint8Array | null, terminate: boolean): number {
         this.parsing = true;
         try {
-            const err = xmlParseChunk(this._ptr, this.saxContext, chunk, terminate);
-            // terminated by now, the call was aborted by a stop() from one of
-            // its callbacks: libxml2 reports that as an error, which it isn't
-            return this._terminated ? 0 : err;
+            return xmlParseChunk(this._ptr, this.saxContext, chunk, terminate);
         } catch (err) {
             // a handler callback threw (the trampoline already stopped the
             // parser) or marshalling the chunk failed; make sure the native
             // side accepts no more input either before handing the error on
-            this._terminated = true;
+            this.terminated = true;
             xmlStopParser(this._ptr);
             throw err;
             /* c8 ignore next, unreachable: the catch always rethrows */

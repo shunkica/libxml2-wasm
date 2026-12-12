@@ -552,18 +552,19 @@ describe('XmlSaxParser', () => {
             expect(loaded).to.be.empty;
         });
 
-        it('stops while the content of an external entity is reported', () => {
+        it('aborts while the content of an external entity is reported', () => {
+            const failure = new Error('boom');
             const names: string[] = [];
             using parser = XmlSaxParser.create({
                 onStartElement: (localName) => {
                     names.push(localName);
                     if (localName === 'b') {
-                        parser.stop();
+                        throw failure;
                     }
                 },
             }, { option: ParseOption.XML_PARSE_NOENT });
-            parser.push(encoder.encode(`${externalEntity}<!-- more -->`));
-            expect(parser.terminated).to.be.true;
+            expect(() => parser.push(encoder.encode(`${externalEntity}<!-- more -->`)))
+                .to.throw(failure);
             expect(names).to.deep.equal(['doc', 'b']);
         });
 
@@ -795,122 +796,6 @@ describe('XmlSaxParser', () => {
         });
     });
 
-    describe('stop', () => {
-        it('stops before any input has been pushed', () => {
-            using parser = XmlSaxParser.create({});
-            parser.stop();
-            expect(() => parser.push(encoder.encode('<doc/>'))).to.throw(
-                XmlError,
-                'Parsing is already terminated',
-            );
-        });
-
-        it('stops the parse from within a callback without error', () => {
-            const names: string[] = [];
-            using parser = XmlSaxParser.create({
-                onStartElement: (localName) => {
-                    names.push(localName);
-                    if (names.length === 2) {
-                        parser.stop();
-                    }
-                },
-            });
-            parser.push(encoder.encode('<doc><a/><b/><c/></doc>'));
-            expect(names).to.deep.equal(['doc', 'a']);
-        });
-
-        it('rejects further input after stop', () => {
-            using parser = XmlSaxParser.create({});
-            parser.push(encoder.encode('<doc>'));
-            expect(parser.terminated).to.be.false;
-            parser.stop();
-            expect(parser.terminated).to.be.true;
-            expect(() => parser.push(encoder.encode('</doc>'))).to.throw(
-                XmlError,
-                'Parsing is already terminated',
-            );
-            expect(() => parser.finish()).to.throw(XmlError, 'Parsing is already terminated');
-        });
-
-        it('lets a feeding loop end on the terminated flag', () => {
-            const names: string[] = [];
-            using parser = XmlSaxParser.create({
-                onStartElement: (localName) => {
-                    names.push(localName);
-                    if (localName === 'b') {
-                        parser.stop();
-                    }
-                },
-            });
-            const chunks = ['<doc>', '<a/>', '<b/>', '<c/>', '</doc>'];
-            for (let i = 0; i < chunks.length && !parser.terminated; i += 1) {
-                parser.push(encoder.encode(chunks[i]));
-            }
-            if (!parser.terminated) {
-                parser.finish();
-            }
-            expect(names).to.deep.equal(['doc', 'a', 'b']);
-        });
-
-        it('has no effect on a terminated or disposed parser', () => {
-            const parser = XmlSaxParser.create({});
-            parser.push(encoder.encode('<doc/>'));
-            parser.finish();
-            parser.stop();
-            parser.dispose();
-            parser.stop();
-        });
-
-        it('lets finish return cleanly when stopped from onEndDocument', () => {
-            using parser = XmlSaxParser.create({
-                onEndDocument: () => parser.stop(),
-            });
-            parser.push(encoder.encode('<doc/>'));
-            parser.finish();
-        });
-
-        it('does not mask earlier error-level diagnostics from finish', () => {
-            // stop() discards the error code of the call it aborts, but a
-            // clean finish() return still has to mean well-formed input
-            using parser = XmlSaxParser.create({
-                onEndDocument: () => parser.stop(),
-            });
-            parser.push(encoder.encode('<doc><p:child/></doc>'));
-            expect(() => parser.finish()).to.throw(
-                XmlParseError,
-                'Namespace prefix p on child is not defined\n',
-            );
-        });
-
-        it('exposes error-level diagnostics through errors once stopped', () => {
-            // finish() can no longer be called after stop(), so it is the
-            // only way left to see a diagnostic collected before stopping
-            using parser = XmlSaxParser.create({
-                onStartElement: (localName) => {
-                    if (localName === 'child') {
-                        parser.stop();
-                    }
-                },
-            });
-            parser.push(encoder.encode('<doc><p:child/></doc>'));
-            expect(parser.warnings).to.deep.equal([]);
-            expect(parser.errors).to.have.lengthOf(1);
-            expect(parser.errors[0].message)
-                .to.equal('Namespace prefix p on child is not defined\n');
-        });
-    });
-
-    describe('dispose', () => {
-        it('reports a disposed parser as terminated', () => {
-            const parser = XmlSaxParser.create({});
-            parser.push(encoder.encode('<doc>'));
-            expect(parser.terminated).to.be.false;
-            parser.dispose();
-            // a feeding loop leaving on `terminated` must not push again
-            expect(parser.terminated).to.be.true;
-        });
-    });
-
     describe('re-entrancy', () => {
         it('rejects push from within a callback', () => {
             const parser = XmlSaxParser.create({
@@ -950,20 +835,6 @@ describe('XmlSaxParser', () => {
                 XmlError,
                 'The parser is disposed',
             );
-        });
-
-        it('reports being inside a callback rather than being stopped', () => {
-            // both conditions hold here; the re-entrancy is the useful diagnostic
-            using parser = XmlSaxParser.create({
-                onStartElement: () => {
-                    parser.stop();
-                    expect(() => parser.push(encoder.encode('x'))).to.throw(
-                        XmlError,
-                        'The parser cannot be re-entered from a handler callback',
-                    );
-                },
-            });
-            parser.push(encoder.encode('<doc/>'));
         });
 
         it('allows driving another parser from within a callback', () => {
@@ -1016,13 +887,15 @@ describe('XmlSaxParser', () => {
 
     describe('garbage collection', () => {
         it('collects a parser whose handler refers back to it', async () => {
-            // the documented way to call stop() makes the handler reference its
-            // own parser; that must not keep the parser from being collected
+            // a handler may reference its own parser, to read its diagnostics
+            // for example; that must not keep the parser from being collected
             diag.configure({ enabled: true });
             try {
                 {
                     const parser: XmlSaxParser = XmlSaxParser.create({
-                        onStartElement: () => parser.stop(),
+                        onStartElement: () => {
+                            expect(parser.warnings).to.be.empty;
+                        },
                     });
                     parser.push(encoder.encode('<doc><child/></doc>'));
                 }
@@ -1045,8 +918,9 @@ describe('XmlSaxParser', () => {
     });
 
     describe('handler exceptions', () => {
+        const failure = new Error('boom');
+
         it('rethrows the exception from push and aborts parsing', () => {
-            const failure = new Error('boom');
             const names: string[] = [];
             using parser = XmlSaxParser.create({
                 onStartElement: (localName) => {
@@ -1063,10 +937,10 @@ describe('XmlSaxParser', () => {
                 XmlError,
                 'Parsing is already terminated',
             );
+            expect(() => parser.finish()).to.throw(XmlError, 'Parsing is already terminated');
         });
 
         it('rethrows the exception from finish', () => {
-            const failure = new Error('boom');
             using parser = XmlSaxParser.create({
                 onEndDocument: () => {
                     throw failure;
@@ -1074,6 +948,56 @@ describe('XmlSaxParser', () => {
             });
             parser.push(encoder.encode('<doc/>'));
             expect(() => parser.finish()).to.throw(failure);
+        });
+
+        it('rethrows the exception from finish for a truncated document', () => {
+            // the character data at the end of the chunk is held back until
+            // finish(), whose check for the premature end the exception preempts
+            using parser = XmlSaxParser.create({
+                onCharacters: () => {
+                    throw failure;
+                },
+            });
+            parser.push(encoder.encode('<doc>text'));
+            expect(() => parser.finish()).to.throw(failure);
+        });
+
+        describe('keeps the errors reported before the exception', () => {
+            const cases: Record<string, {
+                xml: string;
+                abortAt: string;
+                option?: ParseOption;
+                errors: string[];
+            }> = {
+                'an error-level diagnostic': {
+                    xml: '<doc><p:child/></doc>',
+                    abortAt: 'child',
+                    errors: ['Namespace prefix p on child is not defined\n'],
+                },
+                'fatal errors under XML_PARSE_RECOVER': {
+                    xml: '<doc><a></b><c/></doc>',
+                    abortAt: 'c',
+                    option: ParseOption.XML_PARSE_RECOVER,
+                    errors: ['Opening and ending tag mismatch: a line 1 and b\n'],
+                },
+            };
+
+            Object.entries(cases).forEach(([name, {
+                xml, abortAt, option, errors,
+            }]) => {
+                it(name, () => {
+                    using parser = XmlSaxParser.create({
+                        onStartElement: (localName) => {
+                            if (localName === abortAt) {
+                                throw failure;
+                            }
+                        },
+                    }, { option });
+                    expect(() => parser.push(encoder.encode(xml))).to.throw(failure);
+                    expect(parser.warnings).to.be.empty;
+                    expect(parser.errors.map((d) => d.message)).to.deep.equal(errors);
+                });
+            });
         });
     });
 

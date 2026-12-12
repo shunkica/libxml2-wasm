@@ -39,16 +39,17 @@ describe('XmlSaxParser memory', () => {
     // iteration leaks its 4MB entity, i.e. >100MB over the loop
     const budget = 32 * 1024 * 1024;
 
-    it('releases everything of a stopped parse', () => {
+    it('releases everything of an aborted parse', () => {
+        const failure = new Error('abort');
         expect(retained(() => {
             using parser = XmlSaxParser.create({
                 onStartElement: (localName) => {
                     if (localName === 'a') {
-                        parser.stop();
+                        throw failure;
                     }
                 },
             });
-            parser.push(prologue);
+            expect(() => parser.push(prologue)).to.throw(failure);
         })).to.be.lessThan(budget);
     }).timeout(20000);
 

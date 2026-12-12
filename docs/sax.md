@@ -40,10 +40,8 @@ adding a callback that was absent at creation does not enable its event,
 while replacing or removing one that was present takes effect at once.
 
 Callbacks run while libxml2 is parsing, on top of its own frames.
-{@link libxml2-wasm!XmlSaxParser.stop | `stop`} is therefore the only method
-that may be called on the parser from within a callback;
-`push`, `finish` and `dispose` throw an
-{@link libxml2-wasm!XmlError | `XmlError`} instead of corrupting the parse.
+Calling `push`, `finish` or `dispose` on the parser from within one of its callbacks
+therefore throws an {@link libxml2-wasm!XmlError | `XmlError`} instead of corrupting the parse.
 
 # Feeding the Parser
 
@@ -148,8 +146,8 @@ and {@link libxml2-wasm!XmlSaxParser.finish | `finish`} additionally fails on
 error-level diagnostics (for example namespace errors), like DOM parsing does.
 Warning-level diagnostics never interrupt parsing;
 they are collected in {@link libxml2-wasm!XmlSaxParser.warnings | `warnings`}.
-{@link libxml2-wasm!XmlSaxParser.stop | `stop`} ends parsing before `finish` can raise that
-error, so error-level diagnostics collected up to that point are only available through
+An exception thrown by a callback is rethrown in place of the `XmlParseError`,
+so error-level diagnostics collected up to that point are then only available through
 {@link libxml2-wasm!XmlSaxParser.errors | `errors`}.
 
 # Parser Options and Large Content
@@ -187,22 +185,29 @@ so it cannot be used to read a broken document to its end.
 
 # Stopping Early
 
-{@link libxml2-wasm!XmlSaxParser.stop | `stop`} terminates parsing without raising an error,
-for example when the interesting part of the document has already been seen.
-It may be called from within a handler callback;
-the `push` call being processed returns normally and no further events are delivered.
-Release the parser once that `push` has returned, not from the callback itself.
-
-A stopped parser accepts nothing further, `finish` included, so a feeding loop has to
-leave on {@link libxml2-wasm!XmlSaxParser.terminated | `terminated`}:
+To end parsing before the end of the document,
+for example when the interesting part of it has already been seen, throw from a callback.
+No further events are delivered,
+and the `push` or `finish` call being processed rethrows the exception,
+so an aborted parse never looks like a successful one.
+An aborted parser accepts no further input.
 
 ```js
-using parser = XmlSaxParser.create(handler);
-for await (const chunk of stream) {
-    if (parser.terminated) break;
-    parser.push(chunk);
+class Done extends Error {}
+
+using parser = XmlSaxParser.create({
+    onStartElement(localName) {
+        if (localName === 'body') throw new Done();
+    },
+});
+try {
+    for await (const chunk of stream) {
+        parser.push(chunk);
+    }
+    parser.finish();
+} catch (err) {
+    if (!(err instanceof Done)) throw err;
 }
-if (!parser.terminated) parser.finish();
 ```
 
 # Memory Management
@@ -210,5 +215,5 @@ if (!parser.terminated) parser.finish();
 Like all wrapper objects owning libxml2 memory,
 the parser must be released with {@link libxml2-wasm!disposable.XmlDisposable#dispose | `dispose`},
 or by declaring it with `using`.
-Disposing is required whether parsing completed, failed, or was stopped -
+Disposing is required whether parsing completed, failed, or was aborted -
 see [Memory Management](mem.md).

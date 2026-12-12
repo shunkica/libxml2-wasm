@@ -612,6 +612,10 @@ export interface XmlSaxAttribute {
  * Note that libxml2 delivers all names and character data in UTF-8,
  * regardless of the encoding of the input document.
  *
+ * A callback ends parsing early by throwing: no further callback is invoked,
+ * and the {@link XmlSaxParser#push} or {@link XmlSaxParser#finish} call
+ * being processed rethrows the exception.
+ *
  * The callbacks correspond to the fields of libxml2's `xmlSAXHandler`
  * of the same name without the `on` prefix, except for
  * {@link onStartElement} and {@link onEndElement}, which correspond to
@@ -764,10 +768,9 @@ function nullableSaxName(context: SaxParserContext, str: CString): string | null
 
 // The dispatch context of the parser that xmlParseChunk is running for:
 // libxml2 invokes the SAX callbacks from within that call only.
-// It is set for the duration of the call and no longer: a handler usually
-// refers back to its own parser - that is how stop() is called - so holding
-// the context any longer would root the parser in this module and keep it
-// from ever being garbage collected.
+// It is set for the duration of the call and no longer: a handler may refer
+// back to its own parser, so holding the context any longer would root the
+// parser in this module and keep it from ever being garbage collected.
 let activeSax: SaxParserContext | undefined;
 
 // Build a SAX callback. All of them share one skeleton: find the dispatch
