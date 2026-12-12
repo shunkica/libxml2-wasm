@@ -632,8 +632,11 @@ export interface XmlSaxHandler {
     onStartDocument?: () => void;
 
     /**
-     * Called at the end of the document,
-     * when {@link XmlSaxParser#finish} processed the last pending events.
+     * Called at the end of a document that was parsed successfully,
+     * by {@link XmlSaxParser#finish} right before it returns,
+     * as the last callback.
+     * It is not called when parsing fails or is aborted:
+     * {@link XmlSaxParser#push} or {@link XmlSaxParser#finish} throws instead.
      */
     onEndDocument?: () => void;
 
@@ -738,6 +741,9 @@ export interface SaxParserContext {
     // to trim them when the option is off, the same way its own tree-building
     // SAX2 callback does.
     readonly reportDtdDefaultedAttrs: boolean;
+    // Whether the handler had onEndDocument at creation, for
+    // XmlSaxParser.finish to deliver; libxml2's endDocument slot is left empty.
+    readonly reportEndDocument: boolean;
     // The names decoded so far, by their address (see saxName)
     readonly names: Map<CString, string>;
 }
@@ -809,10 +815,6 @@ function saxCallback(
 const saxStartDocument = saxCallback('vi', (context) => {
     context.handler.onStartDocument?.();
 }, libxml2._xmlSAX2StartDocument);
-
-const saxEndDocument = saxCallback('vi', (context) => {
-    context.handler.onEndDocument?.();
-});
 
 const saxStartElementNs = saxCallback('viiiiiiiii', (
     context,
@@ -929,7 +931,6 @@ enum SaxHandlerSlot {
     elementDecl = 9,
     unparsedEntityDecl = 10,
     startDocument = 12,
-    endDocument = 13,
     characters = 17,
     ignorableWhitespace = 18,
     processingInstruction = 19,
@@ -991,7 +992,12 @@ export function xmlCreatePushParserCtxt(
     filename: string | null,
     reportDtdDefaultedAttrs: boolean,
 ): [XmlParserCtxtPtr, SaxParserContext] {
-    const context: SaxParserContext = { handler, reportDtdDefaultedAttrs, names: new Map() };
+    const context: SaxParserContext = {
+        handler,
+        reportDtdDefaultedAttrs,
+        reportEndDocument: handler.onEndDocument !== undefined,
+        names: new Map(),
+    };
     // Created without a handler, the context gets libxml2's own SAX2 one.
     // The user data is left NULL as well: libxml2's callbacks expect it to be
     // the context itself, which is what it then defaults to.
@@ -1016,9 +1022,6 @@ export function xmlCreatePushParserCtxt(
     }
     if (handler.onStartDocument) {
         slots[base + SaxHandlerSlot.startDocument] = saxStartDocument;
-    }
-    if (handler.onEndDocument) {
-        slots[base + SaxHandlerSlot.endDocument] = saxEndDocument;
     }
     if (handler.onStartElement) {
         slots[base + SaxHandlerSlot.startElementNs] = saxStartElementNs;

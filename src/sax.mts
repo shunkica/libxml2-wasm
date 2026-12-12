@@ -111,10 +111,9 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
      * or was aborted by a handler callback. */
     private terminated = false;
 
-    /** libxml2 is inside xmlParseChunk, so its frames are live and a handler
-     * callback may be running; re-entering or freeing the parser now would
-     * leave libxml2 parsing corrupted or freed state. */
-    private parsing = false;
+    /** A handler callback may be running, during which the parser can be
+     * neither re-entered nor freed (see dispatch). */
+    private inCallback = false;
 
     /** The callback dispatch context, handed to libxml2.mts with each chunk. */
     private saxContext!: SaxParserContext;
@@ -127,7 +126,7 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
      * dispose the parser after the {@link push} or {@link finish} call returns.
      */
     override [Symbol.dispose](): void {
-        if (this.parsing) {
+        if (this.inCallback) {
             throw new XmlError('The parser cannot be disposed from a handler callback');
         }
         super[Symbol.dispose]();
@@ -221,8 +220,7 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
      * handler callback, whose exception is rethrown in place of the
      * {@link XmlParseError}: libxml2 may have reported errors before that
      * callback ran - one that isn't fatal, such as a namespace error,
-     * or any under {@link ParseOption.XML_PARSE_RECOVER},
-     * or a fatal one followed by {@link XmlSaxHandler#onEndDocument}.
+     * or any under {@link ParseOption.XML_PARSE_RECOVER}.
      *
      * @throws {@link XmlError} when the parser is disposed;
      * the diagnostics are released with it, so read them before.
@@ -262,10 +260,10 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
     /**
      * Terminate parsing, processing any pending data.
      *
-     * {@link XmlSaxHandler#onEndDocument} is invoked before this method returns,
-     * for a truncated or otherwise malformed document as well as for a
-     * complete one: it marks the end of the events, not a successful parse.
-     * Only this method returning without throwing does.
+     * When the document was parsed successfully,
+     * {@link XmlSaxHandler#onEndDocument} is invoked as the last callback,
+     * right before this method returns; it is not invoked when this method
+     * throws.
      * The parser cannot be reused afterwards; it still has to be
      * {@link dispose}d.
      *
@@ -282,6 +280,11 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
         // input was well-formed
         if (err !== 0 || this.errors.length > 0) {
             throw buildParseError(this.details);
+        }
+        // delivered here, after the check above, rather than by libxml2,
+        // which also calls endDocument for some malformed documents
+        if (this.saxContext.reportEndDocument) {
+            this.dispatch(() => this.saxContext.handler.onEndDocument?.());
         }
     }
 
@@ -300,7 +303,10 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
 
     private ensureAcceptingInput(): void {
         this.ensureNotDisposed();
-        if (this.parsing) {
+        // before the terminated check: finish() has terminated the parser by
+        // the time it delivers onEndDocument, and being inside a callback is
+        // then the more useful diagnostic
+        if (this.inCallback) {
             throw new XmlError('The parser cannot be re-entered from a handler callback');
         }
         if (this.terminated) {
@@ -309,9 +315,13 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
     }
 
     private parseChunk(chunk: Uint8Array | null, terminate: boolean): number {
-        this.parsing = true;
         try {
-            return xmlParseChunk(this._ptr, this.saxContext, chunk, terminate);
+            return this.dispatch(() => xmlParseChunk(
+                this._ptr,
+                this.saxContext,
+                chunk,
+                terminate,
+            ));
         } catch (err) {
             // a handler callback threw (the trampoline already stopped the
             // parser) or marshalling the chunk failed; make sure the native
@@ -319,9 +329,19 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
             this.terminated = true;
             xmlStopParser(this._ptr);
             throw err;
-            /* c8 ignore next, unreachable: the catch always rethrows */
+        }
+    }
+
+    /** Run code that may invoke a handler callback - libxml2 parsing, or
+     * finish() delivering onEndDocument - with inCallback set: from libxml2's
+     * callbacks, re-entering or freeing the parser would leave libxml2 parsing
+     * corrupted or freed state. */
+    private dispatch<T>(run: () => T): T {
+        this.inCallback = true;
+        try {
+            return run();
         } finally {
-            this.parsing = false;
+            this.inCallback = false;
         }
     }
 }

@@ -794,6 +794,68 @@ describe('XmlSaxParser', () => {
             );
             expect(() => parser.finish()).to.throw(XmlError, 'Parsing is already terminated');
         });
+
+        it('decides at creation whether onEndDocument is reported', () => {
+            const ended: string[] = [];
+            const without: XmlSaxHandler = {};
+            using parser1 = XmlSaxParser.create(without);
+            without.onEndDocument = () => ended.push('added after creation');
+            parser1.push(encoder.encode('<doc/>'));
+            parser1.finish();
+
+            const handler: XmlSaxHandler = { onEndDocument: () => ended.push('removed') };
+            using parser2 = XmlSaxParser.create(handler);
+            delete handler.onEndDocument;
+            parser2.push(encoder.encode('<doc/>'));
+            parser2.finish();
+
+            expect(ended).to.be.empty;
+        });
+
+        describe('does not deliver onEndDocument for a parse that fails', () => {
+            // libxml2 itself calls endDocument for several of these
+            const malformed = {
+                'empty input': '',
+                'whitespace only': '   ',
+                'not XML': 'nonsense',
+                'truncated in character data': '<doc>text',
+                'truncated after a tag': '<doc><item/>',
+                'truncated in a start tag': '<doc><item id="1"',
+                'truncated in an end tag': '<doc><item></it',
+                'truncated in a comment': '<doc><!-- c',
+                'truncated in a CDATA section': '<doc><![CDATA[abc',
+                'truncated in a processing instruction': '<doc><?pi d',
+                'mismatched tags': '<doc><a></b></doc>',
+                'extra content': '<doc/><extra/>',
+                'undeclared namespace prefix': '<doc><p:x/></doc>',
+            };
+
+            Object.entries(malformed).forEach(([name, xml]) => {
+                it(name, () => {
+                    let ended = false;
+                    expect(() => parse(xml, {
+                        onEndDocument: () => {
+                            ended = true;
+                        },
+                    })).to.throw(XmlParseError);
+                    expect(ended).to.be.false;
+                });
+            });
+
+            it('aborted by a handler callback', () => {
+                const failure = new Error('boom');
+                let ended = false;
+                expect(() => parse('<doc/>', {
+                    onStartElement: () => {
+                        throw failure;
+                    },
+                    onEndDocument: () => {
+                        ended = true;
+                    },
+                })).to.throw(failure);
+                expect(ended).to.be.false;
+            });
+        });
     });
 
     describe('re-entrancy', () => {
@@ -835,6 +897,19 @@ describe('XmlSaxParser', () => {
                 XmlError,
                 'The parser is disposed',
             );
+        });
+
+        it('rejects dispose from onEndDocument', () => {
+            // delivered by finish() rather than libxml2, with the same guards
+            const parser = XmlSaxParser.create({
+                onEndDocument: () => parser.dispose(),
+            });
+            parser.push(encoder.encode('<doc/>'));
+            expect(() => parser.finish()).to.throw(
+                XmlError,
+                'The parser cannot be disposed from a handler callback',
+            );
+            parser.dispose();
         });
 
         it('allows driving another parser from within a callback', () => {

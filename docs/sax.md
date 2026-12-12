@@ -39,7 +39,7 @@ but the callback for a reported event is looked up on the handler object at ever
 adding a callback that was absent at creation does not enable its event,
 while replacing or removing one that was present takes effect at once.
 
-Callbacks run while libxml2 is parsing, on top of its own frames.
+Callbacks run while the parser is busy - all but `onEndDocument` on top of libxml2's own frames.
 Calling `push`, `finish` or `dispose` on the parser from within one of its callbacks
 therefore throws an {@link libxml2-wasm!XmlError | `XmlError`} instead of corrupting the parse.
 
@@ -56,11 +56,13 @@ The parser detects the encoding of the document itself, from its BOM or XML decl
 and always delivers UTF-8 data to the callbacks.
 
 Call {@link libxml2-wasm!XmlSaxParser.finish | `finish`} after the last chunk;
-it processes pending data, invokes `onEndDocument`,
+it processes pending data
 and reports the errors an incomplete document would otherwise hide.
-`onEndDocument` is delivered for a truncated document too, right before the error is thrown,
-so it marks the end of the events rather than a successful parse -
-only `finish` returning without throwing does.
+When the document was parsed successfully, it then invokes `onEndDocument` as the last callback;
+unlike `onStartDocument`, which comes before the outcome is known,
+it is never delivered for a parse that fails or is aborted.
+Anything to release whatever the outcome belongs in a `finally` around the feeding loop,
+not in `onEndDocument`.
 
 # Character Data
 
