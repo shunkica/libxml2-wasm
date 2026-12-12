@@ -785,6 +785,17 @@ function nullableSaxName(context: SaxParserContext, str: CString): string | null
 // parser in this module and keep it from ever being garbage collected.
 let activeSax: SaxParserContext | undefined;
 
+function withActiveSax<T>(context: SaxParserContext, run: () => T): T {
+    // a callback may parse with another parser: restore the context of this one
+    const outer = activeSax;
+    activeSax = context;
+    try {
+        return run();
+    } finally {
+        activeSax = outer;
+    }
+}
+
 // Build a SAX callback. All of them share one skeleton: find the dispatch
 // context, suppress events after a failure, and never let a JS exception
 // thrown by a handler callback unwind through the C frames of the parser -
@@ -1072,25 +1083,32 @@ export function xmlParseChunk(
     terminate: boolean,
 ): number {
     const flag = terminate ? 1 : 0;
-    // a callback may parse with another parser: restore the context of this one
-    const outer = activeSax;
-    activeSax = context;
-    let ret;
-    try {
-        if (chunk) {
-            ret = withCString(chunk, (buf, len) => libxml2._xmlParseChunk(ctxt, buf, len, flag));
-        } else {
-            ret = libxml2._xmlParseChunk(ctxt, 0, 0, flag);
-        }
-    } finally {
-        activeSax = outer;
-    }
+    const ret = withActiveSax(context, () => (chunk
+        ? withCString(chunk, (buf, len) => libxml2._xmlParseChunk(ctxt, buf, len, flag))
+        : libxml2._xmlParseChunk(ctxt, 0, 0, flag)));
     if (context.failure) {
         const { error: err } = context.failure;
         delete context.failure;
         throw err;
     }
     return ret;
+}
+
+/**
+ * Close the inputs that a push parser context still has open, as freeing it
+ * would. Not to be called while the context is parsing.
+ * The input providers closing them can no more clean up the providers than
+ * during parsing.
+ * @internal
+ */
+export function xmlCtxtCloseInputs(ctxt: XmlParserCtxtPtr, context: SaxParserContext): void {
+    withActiveSax(context, () => {
+        let input = libxml2._xmlCtxtPopInput(ctxt);
+        while (input) {
+            libxml2._xmlFreeInputStream(input);
+            input = libxml2._xmlCtxtPopInput(ctxt);
+        }
+    });
 }
 
 /**
@@ -1360,7 +1378,6 @@ export const xmlSchemaSetValidStructuredErrors = libxml2._xmlSchemaSetValidStruc
 export const xmlSchemaValidateDoc = libxml2._xmlSchemaValidateDoc;
 export const xmlSchemaValidateOneElement = libxml2._xmlSchemaValidateOneElement;
 export const xmlSetNs = libxml2._xmlSetNs;
-export const xmlStopParser = libxml2._xmlStopParser;
 export const xmlUnlinkNode = libxml2._xmlUnlinkNode;
 export const xmlXIncludeFreeContext = libxml2._xmlXIncludeFreeContext;
 export const xmlXIncludeNewContext = libxml2._xmlXIncludeNewContext;

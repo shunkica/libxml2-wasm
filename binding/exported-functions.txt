@@ -9,6 +9,7 @@ _xmlCreatePushParserCtxt
 _xmlCtxtGetDocument
 _xmlCtxtGetSaxHandler
 _xmlCtxtParseDtd
+_xmlCtxtPopInput
 _xmlCtxtReadMemory
 _xmlCtxtSetErrorHandler
 _xmlCtxtSetOptions
@@ -17,6 +18,7 @@ _xmlDocGetRootElement
 _xmlDocSetRootElement
 _xmlFreeDoc
 _xmlFreeDtd
+_xmlFreeInputStream
 _xmlFreeNode
 _xmlFreeParserCtxt
 _xmlGetIntSubset

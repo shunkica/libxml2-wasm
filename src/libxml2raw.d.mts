@@ -55,6 +55,7 @@ export class LibXml2 {
         publicId: CString,
         systemId: CString,
     ): XmlDtdPtr;
+    _xmlCtxtPopInput(ctxt: XmlParserCtxtPtr): XmlParserInputPtr;
     _xmlCtxtReadMemory(
         ctxt: XmlParserCtxtPtr,
         buffer: CString,
@@ -76,6 +77,7 @@ export class LibXml2 {
     _xmlDocSetRootElement(doc: XmlDocPtr, root: XmlNodePtr): XmlNodePtr;
     _xmlFreeDoc(Doc: XmlDocPtr): void;
     _xmlFreeDtd(dtd: XmlDtdPtr): void;
+    _xmlFreeInputStream(input: XmlParserInputPtr): void;
     _xmlGetIntSubset(doc: XmlDocPtr): XmlDtdPtr;
     _xmlGetLastError(): XmlErrorPtr;
     _xmlGetNodePath(node: XmlNodePtr): CString;

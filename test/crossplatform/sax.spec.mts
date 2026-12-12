@@ -402,6 +402,7 @@ describe('XmlSaxParser', () => {
                 'ext.dtd': encoder.encode('<!ATTLIST doc ext CDATA "dflt"><!ENTITY e "DTD">'),
                 'pe.ent': encoder.encode('<!ATTLIST doc pe CDATA "dflt"><!ENTITY e "PE">'),
                 'e.xml': encoder.encode('<b>entity</b>'),
+                'loop.ent': encoder.encode('%loop;'),
             }));
         });
 
@@ -584,6 +585,42 @@ describe('XmlSaxParser', () => {
                 },
             }, ParseOption.XML_PARSE_NOENT);
             expect(cleanupError).to.be.an.instanceOf(XmlError);
+        });
+
+        it('lets xmlCleanupInputProvider run once a parse failed in a parameter entity', () => {
+            // the loop is detected while the entity is open: freeing the
+            // parser must not close it through the released callbacks
+            const parser = XmlSaxParser.create({}, { option: ParseOption.XML_PARSE_DTDLOAD });
+            expect(() => parser.push(encoder.encode(
+                '<!DOCTYPE doc [<!ENTITY % loop SYSTEM "loop.ent"> %loop;]><doc/>',
+            ))).to.throw(XmlParseError, 'Detected an entity reference loop');
+            xmlCleanupInputProvider();
+            parser.dispose();
+        });
+
+        it('rejects releasing the parser or the providers while it closes its inputs', () => {
+            // a failed parse closes its inputs right away, through the providers
+            const refused: unknown[] = [];
+            let parser: XmlSaxParser | undefined;
+            xmlRegisterInputProvider(new class extends XmlBufferInputProvider {
+                override close(fd: number): boolean {
+                    [() => parser?.dispose(), xmlCleanupInputProvider].forEach((release) => {
+                        try {
+                            release();
+                        } catch (err) {
+                            refused.push(err);
+                        }
+                    });
+                    return super.close(fd);
+                }
+            }({ 'closing.ent': encoder.encode('%loop;') }));
+            parser = XmlSaxParser.create({}, { option: ParseOption.XML_PARSE_DTDLOAD });
+            expect(() => parser?.push(encoder.encode(
+                '<!DOCTYPE doc [<!ENTITY % loop SYSTEM "closing.ent"> %loop;]><doc/>',
+            ))).to.throw(XmlParseError, 'Detected an entity reference loop');
+            expect(refused).to.have.lengthOf(2);
+            refused.forEach((err) => expect(err).to.be.an.instanceOf(XmlError));
+            parser.dispose();
         });
 
         describe('processes the DTD as the tree parser does', () => {

@@ -4,12 +4,12 @@ import {
     error,
     XML_ERR_ERROR,
     xmlCreatePushParserCtxt,
+    xmlCtxtCloseInputs,
     xmlCtxtSetErrorHandler,
     xmlCtxtSetOptions,
     XmlError,
     xmlFreeSaxParserCtxt,
     xmlParseChunk,
-    xmlStopParser,
 } from './libxml2.mjs';
 
 import type { ParseOptions } from './document.mjs';
@@ -252,7 +252,7 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
         this.ensureAcceptingInput();
         const err = this.parseChunk(chunk, false);
         if (err !== 0) {
-            this.terminated = true;
+            this.halt();
             throw buildParseError(this.details);
         }
     }
@@ -274,13 +274,14 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
     finish(): void {
         this.ensureAcceptingInput();
         const err = this.parseChunk(null, true);
-        this.terminated = true;
         // libxml2 returns 0 for error-level diagnostics that aren't fatal,
         // such as namespace errors: returning cleanly still has to mean the
         // input was well-formed
         if (err !== 0 || this.errors.length > 0) {
+            this.halt();
             throw buildParseError(this.details);
         }
+        this.terminated = true;
         // delivered here, after the check above, rather than by libxml2,
         // which also calls endDocument for some malformed documents
         if (this.saxContext.reportEndDocument) {
@@ -324,12 +325,20 @@ export class XmlSaxParser extends XmlDisposable<XmlSaxParser> {
             ));
         } catch (err) {
             // a handler callback threw (the trampoline already stopped the
-            // parser) or marshalling the chunk failed; make sure the native
-            // side accepts no more input either before handing the error on
-            this.terminated = true;
-            xmlStopParser(this._ptr);
+            // parser) or marshalling the chunk failed
+            this.halt();
             throw err;
         }
+    }
+
+    /** End a parse that failed or was aborted: accept no more input, and close
+     * the inputs libxml2 still has open - an external parameter entity it
+     * stopped in - now, while the input providers reading them are registered
+     * for sure, rather than when the parser is freed. Their close callbacks
+     * can no more free the parser than its handler callbacks. */
+    private halt(): void {
+        this.terminated = true;
+        this.dispatch(() => xmlCtxtCloseInputs(this._ptr, this.saxContext));
     }
 
     /** Run code that may invoke a handler callback - libxml2 parsing, or
